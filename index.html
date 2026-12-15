@@ -317,8 +317,9 @@
         </div>
 
         <div class="panel highlight">
-          <!-- Formspree endpoint wired -->
-          <form id="intake-form" data-formspree="https://formspree.io/f/xljnnqqy">
+          <!-- Formspree endpoint wired (Vanilla JS Ajax + HTML POST fallback) -->
+          <form id="intake-form" action="https://formspree.io/f/xljnnqqy" method="POST" data-formspree="https://formspree.io/f/xljnnqqy">
+            <input type="text" name="_gotcha" tabindex="-1" autocomplete="off" style="display:none;" aria-hidden="true" />
             <div class="form-grid">
               <div class="field">
                 <label for="in-name">Your Name</label>
@@ -523,13 +524,18 @@
 
       // Intake form
       const form = document.getElementById('intake-form');
+      const submitBtn = document.getElementById('intake-submit-btn');
       const successBox = document.getElementById('intake-success');
       const summaryPre = document.getElementById('intake-summary-pre');
+      const confirmTitle = document.getElementById('intake-confirm-title');
       const confirmNote = document.getElementById('intake-confirm-note');
       const driverLink = document.getElementById('intake-driver-link');
 
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        const gotcha = form.querySelector('[name="_gotcha"]');
+        if (gotcha && gotcha.value.trim()) return;
+
         const name = document.getElementById('in-name').value.trim();
         const contact = document.getElementById('in-contact').value.trim();
         const tier = document.getElementById('in-tier').value;
@@ -550,30 +556,55 @@
           `Main Sticking Point: ${stuck}`
         ].join('\n');
 
-        const endpoint = (form.getAttribute('data-formspree') || '').trim();
+        const endpoint = (form.getAttribute('data-formspree') || form.getAttribute('action') || '').trim();
+        const payload = {
+          name,
+          contact,
+          tier,
+          business_name: biz,
+          track,
+          pitch,
+          existing_assets: assets,
+          sticking_point: stuck,
+          _subject: `New MDM Launch Brief: ${biz}`
+        };
+        if (contact.includes('@')) {
+          payload._replyto = contact;
+        }
+
         let liveSent = false;
         if (endpoint) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'Sending Launch Brief...';
           try {
             const resp = await fetch(endpoint, {
               method: 'POST',
               headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name, contact, tier, business_name: biz, track, pitch, existing_assets: assets, sticking_point: stuck })
+              body: JSON.stringify(payload)
             });
             liveSent = resp.ok;
           } catch (_) {
             liveSent = false;
+          } finally {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Submit 5-Minute Launch Brief →';
           }
         }
 
         summaryPre.textContent = summary;
         driverLink.href = `driver.html?track=${encodeURIComponent(track)}&name=${encodeURIComponent(biz)}&offer=${encodeURIComponent(pitch)}`;
-        confirmNote.textContent = liveSent
-          ? `Sent directly to Matt Dunlap! While I review ${biz}, test-drive your custom 8-step Launch Driver below.`
-          : `Prototype Mode: Your brief for ${biz} is formatted below (connect your Formspree URL on #intake-form to email leads automatically). Meanwhile, test-drive ${biz} in the live Execution Driver right now:`;
+        if (liveSent) {
+          confirmTitle.textContent = "You're In—Here Is Your Summary";
+          confirmNote.textContent = `Sent directly to Matt Dunlap! While I review ${biz}, test-drive your custom 8-step Launch Driver below.`;
+          showToast('Brief submitted!');
+        } else {
+          confirmTitle.textContent = 'Connection Hiccup — Brief Saved Below';
+          confirmNote.textContent = `We couldn't reach the form server right now. Tap "Edit Brief" to try again, or copy your formatted brief for ${biz} below so nothing is lost.`;
+          showToast('Could not send — tap Edit Brief to retry');
+        }
 
         form.hidden = true;
         successBox.hidden = false;
-        showToast(liveSent ? 'Brief submitted!' : 'Brief formatted — ready to test-drive!');
       });
 
       document.getElementById('copy-intake-btn').addEventListener('click', () => {
