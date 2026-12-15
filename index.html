@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#0b0d11" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://formspree.io; form-action https://formspree.io; base-uri 'self'; object-src 'none';" />
   <title>MDM Consulting | Real Brand &amp; Site Systems — Built to Ship</title>
   <meta name="description" content="MDM Consulting turns real business ideas into human-verified brand lookbooks, clean $0/mo websites you own, outreach scripts, and a calm one-step-at-a-time Execution Driver." />
   <link rel="icon" type="image/png" href="brand/mdm-consulting-logo.png" />
@@ -323,11 +325,11 @@
             <div class="form-grid">
               <div class="field">
                 <label for="in-name">Your Name</label>
-                <input id="in-name" name="name" type="text" placeholder="Alex Rivera" required />
+                <input id="in-name" name="name" type="text" placeholder="Alex Rivera" maxlength="100" required />
               </div>
               <div class="field">
                 <label for="in-contact">Best Email or Phone</label>
-                <input id="in-contact" name="contact" type="text" placeholder="you@gmail.com or (555) 234-5678" required />
+                <input id="in-contact" name="contact" type="text" placeholder="you@gmail.com or (555) 234-5678" maxlength="120" required />
               </div>
               <div class="field full">
                 <label for="in-tier">Package Selected</label>
@@ -339,7 +341,7 @@
               </div>
               <div class="field">
                 <label for="in-biz">Business / Project Name</label>
-                <input id="in-biz" name="business_name" type="text" placeholder="e.g., Summit Valet Trash" required />
+                <input id="in-biz" name="business_name" type="text" placeholder="e.g., Summit Valet Trash" maxlength="100" required />
               </div>
               <div class="field">
                 <label for="in-track">Category Track</label>
@@ -352,7 +354,7 @@
               </div>
               <div class="field full">
                 <label for="in-pitch">One-Sentence Description of What You're Offering</label>
-                <textarea id="in-pitch" name="pitch" rows="2" placeholder="Who do you help, and what do they pay you for?" required></textarea>
+                <textarea id="in-pitch" name="pitch" rows="2" placeholder="Who do you help, and what do they pay you for?" maxlength="500" required></textarea>
               </div>
               <div class="field">
                 <label for="in-assets">Existing Logo or Domain?</label>
@@ -373,6 +375,8 @@
                 </select>
               </div>
             </div>
+
+            <div id="intake-error" role="alert" aria-live="assertive" style="margin-top: 0.9rem; padding: 0.7rem 0.9rem; border-radius: 10px; border: 1px solid rgba(212, 82, 72, 0.55); background: rgba(212, 82, 72, 0.12); color: #fecaca; font-size: 0.88rem;" hidden></div>
 
             <button type="submit" class="button" style="width: 100%; margin-top: 1.25rem;" id="intake-submit-btn">
               Submit 5-Minute Launch Brief →
@@ -522,19 +526,49 @@
         });
       });
 
-      // Intake form
+      // Intake form (hardened validation, bot dwell guard, dedupe cooldown & timeout)
+      const pageLoadedAt = Date.now();
       const form = document.getElementById('intake-form');
       const submitBtn = document.getElementById('intake-submit-btn');
+      const errorBox = document.getElementById('intake-error');
       const successBox = document.getElementById('intake-success');
       const summaryPre = document.getElementById('intake-summary-pre');
       const confirmTitle = document.getElementById('intake-confirm-title');
       const confirmNote = document.getElementById('intake-confirm-note');
       const driverLink = document.getElementById('intake-driver-link');
 
+      function showFormError(msg, focusId) {
+        errorBox.textContent = msg;
+        errorBox.hidden = false;
+        if (focusId) {
+          const el = document.getElementById(focusId);
+          if (el) el.focus();
+        }
+      }
+
+      function clearFormError() {
+        errorBox.textContent = '';
+        errorBox.hidden = true;
+      }
+
+      function isValidContact(val) {
+        const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val);
+        const digits = val.replace(/\D/g, '');
+        const isPhone = digits.length >= 7 && digits.length <= 15;
+        return isEmail || isPhone;
+      }
+
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        clearFormError();
+
         const gotcha = form.querySelector('[name="_gotcha"]');
         if (gotcha && gotcha.value.trim()) return;
+
+        if (Date.now() - pageLoadedAt < 2500) {
+          showFormError('Please take a quick second to review your brief before submitting.');
+          return;
+        }
 
         const name = document.getElementById('in-name').value.trim();
         const contact = document.getElementById('in-contact').value.trim();
@@ -544,6 +578,25 @@
         const pitch = document.getElementById('in-pitch').value.trim();
         const assets = document.getElementById('in-assets').value;
         const stuck = document.getElementById('in-stuck').value;
+
+        if (!isValidContact(contact)) {
+          showFormError('Enter a valid email address or 7–15 digit phone number so Matt can reply.', 'in-contact');
+          return;
+        }
+        if (pitch.length < 8) {
+          showFormError('Add one short sentence describing what you sell (at least 8 characters).', 'in-pitch');
+          return;
+        }
+
+        const dedupeKey = 'mdm_intake_last_v1';
+        const sig = `${contact.toLowerCase()}|${biz.toLowerCase()}|${pitch.toLowerCase()}`;
+        try {
+          const prev = JSON.parse(sessionStorage.getItem(dedupeKey) || 'null');
+          if (prev && prev.sig === sig && (Date.now() - prev.ts) < 30000) {
+            showFormError('Your brief was just sent—no need to submit twice.');
+            return;
+          }
+        } catch (_) {}
 
         const summary = [
           `Name: ${name}`,
@@ -568,24 +621,42 @@
           sticking_point: stuck,
           _subject: `New MDM Launch Brief: ${biz}`
         };
-        if (contact.includes('@')) {
+        if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)) {
           payload._replyto = contact;
         }
 
         let liveSent = false;
+        let serverError = '';
         if (endpoint) {
           submitBtn.disabled = true;
           submitBtn.textContent = 'Sending Launch Brief...';
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 12000);
           try {
             const resp = await fetch(endpoint, {
               method: 'POST',
               headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload)
+              body: JSON.stringify(payload),
+              signal: controller.signal
             });
             liveSent = resp.ok;
-          } catch (_) {
+            if (!resp.ok) {
+              try {
+                const errJson = await resp.json();
+                if (errJson && Array.isArray(errJson.errors) && errJson.errors.length) {
+                  serverError = errJson.errors.map((err) => err.message).filter(Boolean).join(', ');
+                }
+              } catch (_) {}
+            } else {
+              try { sessionStorage.setItem(dedupeKey, JSON.stringify({ sig, ts: Date.now() })); } catch (_) {}
+            }
+          } catch (err) {
             liveSent = false;
+            if (err && err.name === 'AbortError') {
+              serverError = 'Request timed out after 12 seconds.';
+            }
           } finally {
+            clearTimeout(timer);
             submitBtn.disabled = false;
             submitBtn.textContent = 'Submit 5-Minute Launch Brief →';
           }
@@ -599,7 +670,7 @@
           showToast('Brief submitted!');
         } else {
           confirmTitle.textContent = 'Connection Hiccup — Brief Saved Below';
-          confirmNote.textContent = `We couldn't reach the form server right now. Tap "Edit Brief" to try again, or copy your formatted brief for ${biz} below so nothing is lost.`;
+          confirmNote.textContent = `We couldn't reach the form server${serverError ? ` (${serverError})` : ''}. Tap "Edit Brief" to try again, or copy your formatted brief for ${biz} below so nothing is lost.`;
           showToast('Could not send — tap Edit Brief to retry');
         }
 

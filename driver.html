@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#0b0d11" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; form-action 'self'; base-uri 'self'; object-src 'none';" />
   <title>MDM Execution Driver | One 5-Minute Step at a Time</title>
   <link rel="icon" type="image/png" href="brand/mdm-consulting-logo.png" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&amp;family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" />
@@ -91,7 +93,7 @@
         <div class="form-grid">
           <div class="field">
             <label for="ds-name">Business or Project Name</label>
-            <input id="ds-name" type="text" value="My New Venture" required />
+            <input id="ds-name" type="text" value="My New Venture" maxlength="100" required />
           </div>
           <div class="field">
             <label for="ds-track">Business Lane</label>
@@ -104,11 +106,11 @@
           </div>
           <div class="field full">
             <label for="ds-offer">What You Sell (1 Short Sentence)</label>
-            <input id="ds-offer" type="text" placeholder="e.g., driveway pressure washing and soft-wash house cleaning for North Georgia homeowners" required />
+            <input id="ds-offer" type="text" maxlength="240" placeholder="e.g., driveway pressure washing and soft-wash house cleaning for North Georgia homeowners" required />
           </div>
           <div class="field full">
             <label for="ds-price">Starting Price or Starter Offer</label>
-            <input id="ds-price" type="text" placeholder="e.g., $149 driveway wash or $35/visit" required />
+            <input id="ds-price" type="text" maxlength="100" placeholder="e.g., $149 driveway wash or $35/visit" required />
           </div>
         </div>
 
@@ -479,14 +481,26 @@
         }
         document.getElementById('score-pct').textContent = `${pct}% SHIPPED`;
 
-        // Scorecard rows
-        const rowsHtml = steps.map((s, idx) => {
-          const isDone = state.completed.includes(idx);
-          const isCurr = idx === state.current;
-          const badge = isDone ? '<span class="score-done">[✓ DONE]</span>' : isCurr ? '<span class="score-curr">[→ NOW]</span>' : '<span class="score-lock">[LOCKED]</span>';
-          return `<div class="score-row"><span>${idx + 1}. ${s.title}</span>${badge}</div>`;
-        }).join('');
-        document.getElementById('scorecard-list').innerHTML = rowsHtml;
+        function renderScorecardInto(container, listSteps) {
+          container.textContent = '';
+          listSteps.forEach((s, idx) => {
+            const isDone = state.completed.includes(idx);
+            const isCurr = idx === state.current;
+            const row = document.createElement('div');
+            row.className = 'score-row';
+            const titleEl = document.createElement('span');
+            titleEl.textContent = `${idx + 1}. ${s.title}`;
+            const badge = document.createElement('span');
+            badge.className = isDone ? 'score-done' : isCurr ? 'score-curr' : 'score-lock';
+            badge.textContent = isDone ? '[✓ DONE]' : isCurr ? '[→ NOW]' : '[LOCKED]';
+            row.appendChild(titleEl);
+            row.appendChild(badge);
+            container.appendChild(row);
+          });
+        }
+
+        // Scorecard rows (safe DOM nodes, zero innerHTML)
+        renderScorecardInto(document.getElementById('scorecard-list'), steps);
 
         if (state.current >= total || doneCount >= total) {
           focusCard.hidden = true;
@@ -494,7 +508,7 @@
           document.getElementById('hud-step-count').textContent = `All ${total} Steps Shipped`;
           document.getElementById('hud-phase-pill').textContent = '100% Live';
           document.getElementById('done-biz-name').textContent = state.name;
-          document.getElementById('done-scorecard').innerHTML = rowsHtml;
+          renderScorecardInto(document.getElementById('done-scorecard'), steps);
           return;
         }
 
@@ -820,12 +834,12 @@
       document.getElementById('top-new-proj').addEventListener('click', resetToSetup);
       document.getElementById('restart-driver-btn').addEventListener('click', resetToSetup);
 
-      // URL params or saved state init
+      // URL params or saved state init (clamped & sanitized)
       const params = new URLSearchParams(window.location.search);
-      const qName = params.get('name');
+      const qName = (params.get('name') || '').trim().slice(0, 100);
       const qTrack = params.get('track');
-      const qOffer = params.get('offer') || '';
-      const qPrice = params.get('price') || '';
+      const qOffer = (params.get('offer') || '').trim().slice(0, 240);
+      const qPrice = (params.get('price') || '').trim().slice(0, 100);
       if (qName) {
         const trackVal = ['service', 'popup', 'creative', 'stalled'].includes(qTrack) ? qTrack : 'service';
         state = { active: true, name: qName, track: trackVal, offer: qOffer, price: qPrice, completed: [], current: 0, shrinkLevel: 0 };
@@ -835,7 +849,21 @@
         try {
           const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
           if (saved && saved.active) {
-            state = Object.assign({ offer: '', price: '' }, saved);
+            const safeTrack = ['service', 'popup', 'creative', 'stalled'].includes(saved.track) ? saved.track : 'service';
+            const safeCompleted = Array.isArray(saved.completed)
+              ? saved.completed.filter((n) => Number.isInteger(n) && n >= 0 && n < 8)
+              : [];
+            const safeCurr = Number.isInteger(saved.current) ? Math.max(0, Math.min(8, saved.current)) : 0;
+            state = {
+              active: true,
+              name: String(saved.name || 'My Venture').slice(0, 100),
+              track: safeTrack,
+              offer: String(saved.offer || '').slice(0, 240),
+              price: String(saved.price || '').slice(0, 100),
+              completed: safeCompleted,
+              current: safeCurr,
+              shrinkLevel: saved.shrinkLevel === 1 || saved.shrinkLevel === 2 ? saved.shrinkLevel : 0
+            };
             renderDriver();
           }
         } catch (_) {}
